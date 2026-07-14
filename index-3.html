@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>おへや設計 — 家具配置プランナー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  :root{
+    --tatami:#e8e2d4; --tatami-line:#cfc7b3;
+    --wall:#3c4a3e; --sage:#7c9885; --sage-deep:#5f7d68;
+    --clay:#c98a5e; --ink:#2b312c; --paper:#f6f4ee;
+  }
+  *{box-sizing:border-box}
+  body{background:var(--paper);color:var(--ink);font-family:'Hiragino Kaku Gothic ProN','Yu Gothic',system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+  .disp{font-family:'Georgia',serif;letter-spacing:.04em}
+  .canvas-wrap{background:var(--tatami);background-image:linear-gradient(var(--tatami-line) 1px,transparent 1px),linear-gradient(90deg,var(--tatami-line) 1px,transparent 1px);background-size:var(--gs) var(--gs)}
+  .furn{position:absolute;border-radius:6px;cursor:grab;user-select:none;touch-action:none;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.35);box-shadow:0 2px 6px rgba(0,0,0,.18);transition:box-shadow .15s;contain:layout style}
+  .furn:active{cursor:grabbing;box-shadow:0 6px 16px rgba(0,0,0,.3)}
+  .furn.sel{outline:3px solid var(--clay);outline-offset:1px;z-index:20}
+  .handle{position:absolute;right:-7px;bottom:-7px;width:16px;height:16px;background:var(--clay);border:2px solid #fff;border-radius:50%;cursor:se-resize;touch-action:none}
+  .rot{position:absolute;left:-7px;top:-7px;width:16px;height:16px;background:var(--sage-deep);border:2px solid #fff;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:9px;color:#fff}
+  .dimtag{position:absolute;top:2px;left:50%;transform:translateX(-50%);background:rgba(43,49,44,.82);color:#fff;font-size:10px;font-weight:600;padding:1px 5px;border-radius:5px;white-space:nowrap;pointer-events:none}
+  .sizebadge{position:absolute;z-index:60;background:var(--wall);color:#fff;font-size:13px;font-weight:700;padding:5px 10px;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.28);pointer-events:none;display:none;white-space:nowrap}
+  .sizebadge span{color:var(--clay);opacity:.9;font-weight:600}
+  .opening{border:3px solid var(--clay);text-shadow:none!important;font-size:10px}
+  .opening.furn{box-shadow:none}
+  .ilabel{display:inline-block;padding:0 3px;text-align:center;line-height:1.05;font-weight:700}
+  .notch{position:absolute;background:var(--paper);border:1px dashed #b3aa93;pointer-events:none}
+  .qbtn{transition:transform .12s,background .12s}
+  .qbtn:hover{transform:translateY(-2px)}
+  .tab.active{background:var(--wall);color:#fff}
+  input[type=number]{-moz-appearance:textfield}
+  input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  .fld{width:100%;border:1px solid #d8d2c2;border-radius:8px;padding:.5rem .6rem;background:#fff;font-size:14px}
+  .fld:focus{outline:2px solid var(--sage);border-color:transparent}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body class="min-h-screen">
+
+<header class="border-b border-[#e2ddce] bg-[#f6f4ee]/90 backdrop-blur sticky top-0 z-30">
+  <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+    <div>
+      <h1 class="disp text-xl md:text-2xl font-bold text-[var(--wall)]">おへや設計</h1>
+      <p class="text-xs text-[var(--sage-deep)] -mt-0.5">入居前に家具の置き方を試すプランナー</p>
+    </div>
+    <div class="flex gap-2">
+      <button id="autoBtn" class="qbtn bg-[var(--sage)] hover:bg-[var(--sage-deep)] text-white text-sm font-semibold px-3 py-2 rounded-lg">レイアウト提案</button>
+      <button id="clearBtn" class="text-sm text-[var(--wall)] border border-[#d8d2c2] px-3 py-2 rounded-lg hover:bg-white">全消去</button>
+    </div>
+  </div>
+</header>
+
+<!-- layout picker modal -->
+<div id="pickModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 p-4">
+  <div class="bg-[var(--paper)] rounded-2xl shadow-2xl w-full max-w-md max-h-[85vh] flex flex-col">
+    <div class="px-5 pt-4 pb-2 border-b border-[#e2ddce]">
+      <h2 class="disp text-lg font-bold text-[var(--wall)]">配置したい家具を選ぶ</h2>
+      <p class="text-xs text-[var(--sage-deep)]">選んだ物だけを部屋に自動配置します。</p>
+    </div>
+    <div id="pickGrid" class="overflow-y-auto p-4 grid grid-cols-2 gap-2 flex-1"></div>
+    <div class="px-5 py-3 border-t border-[#e2ddce] flex items-center gap-2">
+      <span id="pickCount" class="text-xs text-gray-500 mr-auto">0 点選択中</span>
+      <button id="pickCancel" class="text-sm text-[var(--wall)] border border-[#d8d2c2] px-3 py-2 rounded-lg hover:bg-white">やめる</button>
+      <button id="pickGo" class="qbtn bg-[var(--sage)] hover:bg-[var(--sage-deep)] text-white text-sm font-semibold px-4 py-2 rounded-lg disabled:opacity-40">この構成で配置</button>
+    </div>
+  </div>
+</div>
+
+<main class="max-w-6xl mx-auto px-4 py-5 grid lg:grid-cols-[1fr_320px] gap-5">
+
+  <!-- Canvas -->
+  <section>
+    <div class="flex flex-wrap items-end gap-3 mb-3">
+      <label class="text-sm">横 (m)
+        <input id="roomW" type="number" step="0.1" min="1" max="10" value="3.6" class="fld mt-1">
+      </label>
+      <label class="text-sm">縦 (m)
+        <input id="roomH" type="number" step="0.1" min="1" max="10" value="2.7" class="fld mt-1">
+      </label>
+      <button id="applyRoom" class="qbtn bg-[var(--wall)] text-white text-sm font-semibold px-4 py-2 rounded-lg">部屋を作る</button>
+      <button id="addDoor" class="qbtn bg-white border border-[var(--clay)] text-[var(--clay)] text-sm font-semibold px-3 py-2 rounded-lg hover:bg-[var(--clay)] hover:text-white">🚪 ドア</button>
+      <button id="addWindow" class="qbtn bg-white border border-[var(--clay)] text-[var(--clay)] text-sm font-semibold px-3 py-2 rounded-lg hover:bg-[var(--clay)] hover:text-white">🪟 窓</button>
+      <span id="notchHint" class="text-xs text-[var(--sage-deep)] ml-auto">四隅の角をクリックで凹み(削り)をトグル</span>
+    </div>
+
+    <div id="stageFrame" class="w-full flex items-center justify-center bg-[#efece3] rounded-xl p-2" style="height:min(64vh,560px)">
+    <div id="stage" class="relative rounded-xl overflow-hidden border-4 border-[var(--wall)] shadow-inner select-none">
+      <div id="canvas" class="canvas-wrap absolute inset-0"></div>
+      <!-- corner notch toggles -->
+      <div class="corner absolute w-8 h-8 top-0 left-0 cursor-pointer z-10" data-c="tl" title="左上を削る"></div>
+      <div class="corner absolute w-8 h-8 top-0 right-0 cursor-pointer z-10" data-c="tr" title="右上を削る"></div>
+      <div class="corner absolute w-8 h-8 bottom-0 left-0 cursor-pointer z-10" data-c="bl" title="左下を削る"></div>
+      <div class="corner absolute w-8 h-8 bottom-0 right-0 cursor-pointer z-10" data-c="br" title="右下を削る"></div>
+      <div id="sizeBadge" class="sizebadge"></div>
+    </div>
+    </div>
+    <p class="text-xs text-gray-500 mt-2">家具はドラッグで移動、右下の丸で拡大縮小、左上の丸で90°回転。タップで選択。選択中は矢印キーで微調整（Shift+矢印で10cm、Rで回転、Deleteで削除）。</p>
+    <div id="regenWrap" class="hidden mt-2">
+      <button id="regenBtn" class="qbtn bg-[var(--clay)] text-white text-sm font-semibold px-4 py-2 rounded-lg hover:opacity-90">🔄 別の配置を再生成</button>
+      <span class="text-xs text-gray-500 ml-2">同じ家具で違う並べ方を試せます</span>
+    </div>
+  </section>
+
+  <!-- Sidebar -->
+  <aside class="space-y-4">
+    <div class="flex gap-1 bg-[#ece6d7] p-1 rounded-lg text-sm font-semibold">
+      <button class="tab active flex-1 py-1.5 rounded-md" data-tab="quick">クイック</button>
+      <button class="tab flex-1 py-1.5 rounded-md" data-tab="custom">自作</button>
+      <button class="tab flex-1 py-1.5 rounded-md" data-tab="edit">編集</button>
+    </div>
+
+    <!-- quick -->
+    <div id="tab-quick" class="tabpane">
+      <p class="text-xs text-gray-500 mb-2">タップで配置。寸法は編集タブで変えられます。</p>
+      <div id="quickGrid" class="grid grid-cols-2 gap-2"></div>
+    </div>
+
+    <!-- custom -->
+    <div id="tab-custom" class="tabpane hidden space-y-3">
+      <p class="text-xs text-gray-500">直方体を新規作成します。忠実に残したい物はここで作ってクイックに登録できます。</p>
+      <label class="text-sm block">名前<input id="cName" class="fld mt-1" value="オリジナル"></label>
+      <div class="flex gap-2">
+        <label class="text-sm flex-1">横 cm<input id="cW" type="number" value="80" class="fld mt-1"></label>
+        <label class="text-sm flex-1">縦 cm<input id="cH" type="number" value="80" class="fld mt-1"></label>
+      </div>
+      <label class="text-sm block">色<input id="cColor" type="color" value="#7c9885" class="w-full h-10 mt-1 rounded-lg border border-[#d8d2c2]"></label>
+      <div class="flex gap-2">
+        <button id="cAdd" class="qbtn flex-1 bg-[var(--sage)] hover:bg-[var(--sage-deep)] text-white font-semibold py-2 rounded-lg">配置する</button>
+        <button id="cSave" class="qbtn flex-1 bg-[var(--clay)] text-white font-semibold py-2 rounded-lg">クイックに登録</button>
+      </div>
+    </div>
+
+    <!-- edit -->
+    <div id="tab-edit" class="tabpane hidden">
+      <div id="noSel" class="text-sm text-gray-500 py-6 text-center">家具を選ぶと編集できます。</div>
+      <div id="editForm" class="hidden space-y-3">
+        <label class="text-sm block">名前<input id="eName" class="fld mt-1"></label>
+        <div class="flex gap-2">
+          <label class="text-sm flex-1">横 cm<input id="eW" type="number" class="fld mt-1"></label>
+          <label class="text-sm flex-1">縦 cm<input id="eH" type="number" class="fld mt-1"></label>
+        </div>
+        <label class="text-sm block">色<input id="eColor" type="color" class="w-full h-10 mt-1 rounded-lg border border-[#d8d2c2]"></label>
+        <button id="eDel" class="w-full bg-red-100 text-red-700 font-semibold py-2 rounded-lg hover:bg-red-200">削除</button>
+      </div>
+    </div>
+
+    <div class="text-xs bg-[#ece6d7] rounded-lg p-3 text-[var(--wall)]">
+      部屋: <span id="roomInfo">3.6 × 2.7 m</span> ／ 家具: <span id="count">0</span> 点
+    </div>
+  </aside>
+</main>
+
+<script>
+const stage=document.getElementById('canvas'),stageEl=document.getElementById('stage');
+let room={w:3.6,h:2.7}, notches={tl:false,tr:false,bl:false,br:false};
+let items=[], sel=null, uid=0;
+const NOTCH=0.9; // m size of corner cut
+
+// default catalog (cm)
+let catalog=[
+  {name:'シングルベッド',w:100,h:200,color:'#f2efe6'},
+  {name:'ダブルベッド',w:140,h:200,color:'#f2efe6'},
+  {name:'デスク',w:120,h:60,color:'#c98a5e'},
+  {name:'本棚',w:80,h:30,color:'#8a6d4b'},
+  {name:'2人ソファ',w:150,h:85,color:'#7c9885'},
+  {name:'ダイニング',w:120,h:75,color:'#a4915f'},
+  {name:'冷蔵庫',w:60,h:65,color:'#6b7b8c'},
+  {name:'テレビ台',w:120,h:40,color:'#4a5a52'},
+  {name:'クローゼット',w:90,h:55,color:'#8a6d4b'},
+  {name:'チェスト',w:80,h:45,color:'#a4915f'},
+];
+
+let _px=100; // current pixels-per-meter, computed by fitStage
+function pxPerM(){return _px;}
+
+function fitStage(){
+  const frame=document.getElementById('stageFrame');
+  const availW=frame.clientWidth-16, availH=frame.clientHeight-16; // minus padding
+  // scale so the whole room fits both dimensions; cap so small rooms aren't over-magnified
+  let px=Math.min(availW/room.w, availH/room.h);
+  px=Math.min(px,220); // never larger than 220px per meter (2.2px/cm)
+  _px=px;
+  stageEl.style.width=(room.w*px)+'px';
+  stageEl.style.height=(room.h*px)+'px';
+  stage.style.setProperty('--gs',(px*0.5)+'px'); // 0.5m grid
+}
+
+function applyRoom(){
+  room.w=Math.min(10,Math.max(1,+document.getElementById('roomW').value||3.6));
+  room.h=Math.min(10,Math.max(1,+document.getElementById('roomH').value||2.7));
+  document.getElementById('roomInfo').textContent=`${room.w} × ${room.h} m`;
+  fitStage(); drawNotches(); renderAll();
+}
+
+function drawNotches(){
+  document.querySelectorAll('.notch').forEach(n=>n.remove());
+  const p=pxPerM(),ns=NOTCH*p;
+  const map={tl:[0,0],tr:['r',0],bl:[0,'b'],br:['r','b']};
+  for(const k in notches){ if(!notches[k])continue;
+    const d=document.createElement('div');d.className='notch';
+    d.style.width=ns+'px';d.style.height=ns+'px';
+    const[x,y]=map[k];
+    if(x==='r')d.style.right='0';else d.style.left='0';
+    if(y==='b')d.style.bottom='0';else d.style.top='0';
+    stageEl.appendChild(d);
+  }
+}
+
+function isLight(hex){
+  const c=hex.replace('#','');const r=parseInt(c.slice(0,2),16),g=parseInt(c.slice(2,4),16),b=parseInt(c.slice(4,6),16);
+  return (0.299*r+0.587*g+0.114*b)>180;
+}
+function hexA(hex,a){const c=hex.replace('#','');const r=parseInt(c.slice(0,2),16),g=parseInt(c.slice(2,4),16),b=parseInt(c.slice(4,6),16);return `rgba(${r},${g},${b},${a})`;}
+// effective footprint (m) accounting for 90° rotation about the element center
+function footprint(it){
+  const wm=it.w/100, hm=it.h/100;
+  const rotated=it.rot%180!==0;
+  return {fw:rotated?hm:wm, fh:rotated?wm:hm, wm, hm};
+}
+// clamp x/y so the visible (rotated) box stays inside the room
+function boundX(it,x){const {fw,wm}=footprint(it);const off=(wm-fw)/2;return clamp(x, -off, room.w-fw-off);}
+function boundY(it,y){const {fh,hm}=footprint(it);const off=(hm-fh)/2;return clamp(y, -off, room.h-fh-off);}
+function makeItem(name,w,h,color,x,y,kind){
+  return {id:++uid,name,w,h,color,x:x??0.1,y:y??0.1,rot:0,kind:kind||'furn'};
+}
+function addItem(o){items.push(o);renderAll();updateCount();return o;}
+
+function renderAll(){
+  stage.querySelectorAll('.furn').forEach(e=>e.remove());
+  const p=pxPerM();
+  items.forEach(it=>{
+    const el=document.createElement('div');el.className='furn';el.dataset.id=it.id;
+    const wm=it.w/100, hm=it.h/100;
+    const rotated=it.rot%180!==0;
+    const dw=(rotated?hm:wm)*p, dh=(rotated?wm:hm)*p;
+    el.style.width=(wm*p)+'px';el.style.height=(hm*p)+'px';
+    el.style.left=(it.x*p)+'px';el.style.top=(it.y*p)+'px';
+    el.style.background=it.color;
+    el.style.transform=`rotate(${it.rot}deg)`;
+    const light=isLight(it.color);
+    if(light){el.style.color='#2b312c';el.style.textShadow='none';el.style.border='1px solid rgba(0,0,0,.18)';}
+    if(it.kind==='door'){el.classList.add('opening');el.style.borderColor=it.color;el.style.background=hexA(it.color,.22);el.style.color='#5b3d24';el.innerHTML=`<span class="ilabel">🚪 ${it.name}</span>`;}
+    else if(it.kind==='window'){el.classList.add('opening');el.style.borderColor=it.color;el.style.background=hexA(it.color,.28);el.style.color='#1f4b63';el.innerHTML=`<span class="ilabel">🪟 ${it.name}</span>`;}
+    else el.innerHTML=`<span style="transform:rotate(${-it.rot}deg);display:inline-block;padding:0 4px;text-align:center;line-height:1.1">${it.name}</span>`;
+    if(sel===it.id){el.classList.add('sel');
+      el.insertAdjacentHTML('beforeend',
+        `<div class="dimtag" style="transform:translateX(-50%) rotate(${-it.rot}deg)">${Math.round(it.w)}×${Math.round(it.h)}cm</div>`+
+        '<div class="handle"></div><div class="rot">⟳</div>');
+    }
+    stage.appendChild(el);
+    bindDrag(el,it);
+  });
+}
+
+const badge=document.getElementById('sizeBadge');
+let _stageRect=null; // cached during a drag to avoid reflows
+function showBadge(it,ev){
+  badge.innerHTML=`${Math.round(it.w)} <span>×</span> ${Math.round(it.h)} cm`;
+  badge.style.display='block';
+  const r=_stageRect||stageEl.getBoundingClientRect();
+  let bx=ev.clientX-r.left+14, by=ev.clientY-r.top-34;
+  bx=clamp(bx,4,r.width-90); by=clamp(by,4,r.height-32);
+  badge.style.left=bx+'px';badge.style.top=by+'px';
+}
+function hideBadge(){badge.style.display='none';}
+
+function bindDrag(el,it){
+  el.addEventListener('pointerdown',e=>{
+    if(e.target.classList.contains('handle')||e.target.classList.contains('rot'))return;
+    e.preventDefault(); select(it.id);
+    const el2=stage.querySelector(`.furn[data-id="${it.id}"]`)||el; // element after re-render from select()
+    _stageRect=stageEl.getBoundingClientRect();
+    const p=pxPerM();
+    const sx=e.clientX,sy=e.clientY,ox=it.x,oy=it.y;
+    el2.style.willChange='left,top';
+    showBadge(it,e);
+    let raf=0,lastEv=null;
+    const apply=()=>{raf=0;
+      it.x=boundX(it,ox+(lastEv.clientX-sx)/p);
+      it.y=boundY(it,oy+(lastEv.clientY-sy)/p);
+      el2.style.left=(it.x*p)+'px';el2.style.top=(it.y*p)+'px';
+      showBadge(it,lastEv);
+    };
+    const move=ev=>{lastEv=ev; if(!raf) raf=requestAnimationFrame(apply);};
+    const up=()=>{if(raf)cancelAnimationFrame(raf); el2.style.willChange=''; _stageRect=null; hideBadge(); renderAll(); syncEdit();
+      document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);};
+    document.addEventListener('pointermove',move);document.addEventListener('pointerup',up);
+  });
+  const h=el.querySelector('.handle');
+  if(h)h.addEventListener('pointerdown',e=>{
+    e.preventDefault();e.stopPropagation();
+    const el2=el; _stageRect=stageEl.getBoundingClientRect();
+    const p=pxPerM();
+    const sx=e.clientX,sy=e.clientY,ow=it.w,oh=it.h;
+    showBadge(it,e);
+    let raf=0,lastEv=null;
+    const apply=()=>{raf=0;
+      const min=(it.kind==='door'||it.kind==='window')?3:20;
+      it.w=Math.max(min,ow+(lastEv.clientX-sx)/p*100);
+      it.h=Math.max(min,oh+(lastEv.clientY-sy)/p*100);
+      el2.style.width=(it.w/100*p)+'px'; el2.style.height=(it.h/100*p)+'px';
+      const dt=el2.querySelector('.dimtag'); if(dt) dt.textContent=`${Math.round(it.w)}×${Math.round(it.h)}cm`;
+      showBadge(it,lastEv);
+    };
+    const move=ev=>{lastEv=ev; if(!raf) raf=requestAnimationFrame(apply);};
+    const up=()=>{if(raf)cancelAnimationFrame(raf); _stageRect=null; hideBadge(); renderAll(); syncEdit();
+      document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);};
+    document.addEventListener('pointermove',move);document.addEventListener('pointerup',up);
+  });
+  const r=el.querySelector('.rot');
+  if(r)r.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();it.rot=(it.rot+90)%360;renderAll();});
+}
+
+function select(id){sel=id;renderAll();syncEdit();}
+function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
+function updateCount(){document.getElementById('count').textContent=items.length;}
+
+// ---- quick catalog ----
+function renderCatalog(){
+  const g=document.getElementById('quickGrid');g.innerHTML='';
+  catalog.forEach((c,i)=>{
+    const b=document.createElement('button');
+    b.className='qbtn text-left rounded-lg p-2.5 text-white text-sm font-semibold shadow';
+    b.style.background=c.color;
+    b.innerHTML=`${c.name}<br><span class="font-normal opacity-90 text-xs">${c.w}×${c.h}cm</span>`;
+    b.onclick=()=>{select(addItem(makeItem(c.name,c.w,c.h,c.color,0.15,0.15)).id);};
+    g.appendChild(b);
+  });
+}
+
+// ---- edit ----
+function syncEdit(){
+  const it=items.find(i=>i.id===sel);
+  document.getElementById('noSel').classList.toggle('hidden',!!it);
+  document.getElementById('editForm').classList.toggle('hidden',!it);
+  if(!it)return;
+  eName.value=it.name;eW.value=Math.round(it.w);eH.value=Math.round(it.h);eColor.value=it.color;
+}
+['input','change'].forEach(ev=>{
+  document.getElementById('editForm').addEventListener(ev,()=>{
+    const it=items.find(i=>i.id===sel);if(!it)return;
+    it.name=eName.value;it.w=+eW.value||it.w;it.h=+eH.value||it.h;it.color=eColor.value;renderAll();
+  });
+});
+document.getElementById('eDel').onclick=()=>{items=items.filter(i=>i.id!==sel);sel=null;renderAll();syncEdit();updateCount();};
+
+// ---- custom ----
+document.getElementById('cAdd').onclick=()=>{
+  select(addItem(makeItem(cName.value||'物',+cW.value||50,+cH.value||50,cColor.value,0.15,0.15)).id);
+};
+document.getElementById('cSave').onclick=()=>{
+  catalog.push({name:cName.value||'物',w:+cW.value||50,h:+cH.value||50,color:cColor.value});
+  renderCatalog();
+  document.querySelector('[data-tab="quick"]').click();
+};
+
+// ---- tabs ----
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  t.classList.add('active');
+  document.querySelectorAll('.tabpane').forEach(p=>p.classList.add('hidden'));
+  document.getElementById('tab-'+t.dataset.tab).classList.remove('hidden');
+});
+
+// ---- corners / notches ----
+document.querySelectorAll('.corner').forEach(c=>c.onclick=()=>{notches[c.dataset.c]=!notches[c.dataset.c];drawNotches();});
+
+// ---- layout picker + auto arrange ----
+const pickModal=document.getElementById('pickModal'),pickGrid=document.getElementById('pickGrid');
+let picked=new Set();
+
+function openPicker(){
+  picked.clear();pickGrid.innerHTML='';
+  catalog.forEach((c,i)=>{
+    const b=document.createElement('button');
+    b.className='qbtn pickcard text-left rounded-lg p-2.5 text-white text-sm font-semibold shadow relative';
+    b.style.background=c.color;b.dataset.i=i;
+    b.innerHTML=`<span class="chk absolute top-1 right-1.5 opacity-0 text-base">✓</span>${c.name}<br><span class="font-normal opacity-90 text-xs">${c.w}×${c.h}cm</span>`;
+    b.onclick=()=>{
+      if(picked.has(i)){picked.delete(i);b.style.outline='';b.querySelector('.chk').style.opacity=0;}
+      else{picked.add(i);b.style.outline='3px solid var(--clay)';b.style.outlineOffset='1px';b.querySelector('.chk').style.opacity=1;}
+      updatePickCount();
+    };
+    pickGrid.appendChild(b);
+  });
+  updatePickCount();
+  pickModal.classList.remove('hidden');pickModal.classList.add('flex');
+}
+function closePicker(){pickModal.classList.add('hidden');pickModal.classList.remove('flex');}
+function updatePickCount(){
+  document.getElementById('pickCount').textContent=`${picked.size} 点選択中`;
+  document.getElementById('pickGo').disabled=picked.size===0;
+}
+
+// greedy shelf packing with variations; keeps doors/windows in place
+let lastPicked=[], variant=0;
+function arrangeSelected(reshuffle){
+  if(reshuffle) variant++; else variant=0;
+  const idxs=reshuffle?lastPicked:[...picked];
+  lastPicked=idxs.slice();
+  let chosen=idxs.map(i=>catalog[i]);
+  // variation: alternate between big-first, small-first, and reversed orders
+  const mode=variant%3;
+  if(mode===0) chosen.sort((a,b)=>(b.w*b.h)-(a.w*a.h));
+  else if(mode===1) chosen.sort((a,b)=>(a.w*a.h)-(b.w*b.h));
+  else chosen.reverse();
+
+  const openings=items.filter(it=>it.kind==='door'||it.kind==='window');
+  items=openings.slice();sel=null;
+  const gap=0.05;
+  // alternate start corner per variant for visual difference
+  const fromBottom=(variant%2===1);
+  let x=0.05, y=fromBottom?room.h-0.05:0.05, rowH=0;
+  chosen.forEach(c=>{
+    let wm=c.w/100, hm=c.h/100;
+    if(wm>room.w) wm=room.w-0.1;
+    if(x+wm>room.w-0.05){x=0.05; y+=(fromBottom?-1:1)*(rowH+gap); rowH=0;}
+    const py=fromBottom?Math.max(0,y-hm):Math.min(y,Math.max(0,room.h-hm));
+    items.push(makeItem(c.name,Math.round(wm*100),c.h,c.color,x,py));
+    x+=wm+gap; rowH=Math.max(rowH,hm);
+  });
+  renderAll();updateCount();syncEdit();
+  document.getElementById('regenWrap').classList.toggle('hidden',chosen.length===0);
+  const overflow=items.some(it=>it.kind==='furn'&&(it.y<0||it.y+it.h/100>room.h+0.001));
+  if(overflow) alert('部屋に収まりきらない家具があります。数を減らすか部屋を広げてみてください。');
+}
+
+document.getElementById('autoBtn').onclick=openPicker;
+document.getElementById('pickCancel').onclick=closePicker;
+pickModal.addEventListener('click',e=>{if(e.target===pickModal)closePicker();});
+document.getElementById('pickGo').onclick=()=>{if(picked.size){closePicker();arrangeSelected(false);}};
+document.getElementById('regenBtn').onclick=()=>arrangeSelected(true);
+document.getElementById('addDoor').onclick=()=>select(addItem(makeItem('ドア',80,3,'#8a5a2b',0.1,0,'door')).id);
+document.getElementById('addWindow').onclick=()=>select(addItem(makeItem('窓',120,10,'#6fb7d6',room.w/2-0.6,0,'window')).id);
+document.getElementById('clearBtn').onclick=()=>{items=[];sel=null;lastPicked=[];renderAll();updateCount();syncEdit();document.getElementById('regenWrap').classList.add('hidden');};
+document.getElementById('applyRoom').onclick=applyRoom;
+stage.addEventListener('pointerdown',e=>{if(e.target===stage){sel=null;renderAll();syncEdit();}});
+window.addEventListener('resize',()=>{fitStage();drawNotches();renderAll();});
+
+// arrow-key nudge for selected item
+window.addEventListener('keydown',e=>{
+  if(sel===null) return;
+  const tag=(e.target.tagName||'').toLowerCase();
+  if(tag==='input'||tag==='textarea'||tag==='select') return; // don't hijack typing
+  const it=items.find(i=>i.id===sel); if(!it) return;
+  const step=e.shiftKey?0.10:0.01; // 10cm with Shift, else 1cm
+  let moved=true;
+  switch(e.key){
+    case 'ArrowLeft':  it.x=boundX(it,it.x-step); break;
+    case 'ArrowRight': it.x=boundX(it,it.x+step); break;
+    case 'ArrowUp':    it.y=boundY(it,it.y-step); break;
+    case 'ArrowDown':  it.y=boundY(it,it.y+step); break;
+    case 'r': case 'R': it.rot=(it.rot+90)%360; break;
+    case 'Delete': case 'Backspace': items=items.filter(i=>i.id!==sel); sel=null; renderAll(); syncEdit(); updateCount(); e.preventDefault(); return;
+    default: moved=false;
+  }
+  if(moved){e.preventDefault(); renderAll(); syncEdit();}
+});
+
+// init
+renderCatalog();requestAnimationFrame(applyRoom);
+</script>
+</body>
+</html>
